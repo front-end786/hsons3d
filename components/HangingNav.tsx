@@ -106,6 +106,7 @@ export function HangingNav() {
   useEffect(() => {
     const rootElement = root.current;
     if (!rootElement || reducedMotion) return;
+    const idleTimelineMap = idleTimelines.current;
     const tagElements = [rootElement, overlay.current].flatMap((container) => container ? [...container.querySelectorAll<HTMLElement>("[data-hanging-tag]")] : []);
     const tags = tagElements;
     gsap.killTweensOf(tags);
@@ -116,12 +117,15 @@ export function HangingNav() {
         const tune = CONFIG.tags[index];
         if (!tune) return;
         gsap.set(element, { rotation: 0, y: 0 });
-        idleTimelines.current.set(element, createIdleSway(element, index));
+        idleTimelineMap.set(element, createIdleSway(element, index));
       });
     });
     return () => {
+      idleTimelineMap.forEach((timeline) => timeline.kill());
+      idleTimelineMap.clear();
       context.revert();
-      idleTimelines.current.clear();
+      gsap.killTweensOf(tagElements);
+      gsap.set(tagElements, { rotation: 0, y: 0 });
     };
   }, [menuOpen, reducedMotion]);
 

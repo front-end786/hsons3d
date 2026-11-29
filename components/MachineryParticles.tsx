@@ -16,8 +16,9 @@ const CONFIG = {
   near: 0.1,
   far: 100,
   cameraWideDistance: 8.4,
-  cameraCloseDistance: 4.05,
-  cameraOrbitRadians: 0.095,
+  cameraCloseDistance: 3.55,
+  cameraStartDistance: 13.5,
+  cameraOrbitRadians: 0.48,
   cameraLookYOffset: 0.12,
   keyframes: {
     arrive: 0.19,
@@ -44,7 +45,7 @@ const CONFIG = {
     "laser-cut-machine": { rect: { x: 0.02, y: 0.03, width: 0.96, height: 0.94 }, masks: [{ x: 0.74, y: 0.08, width: 0.24, height: 0.24 }] },
   } as Record<string, { rect: { x: number; y: number; width: number; height: number }; masks: Array<{ x: number; y: number; width: number; height: number }> }>,
   imageHeight: 4.7,
-  maxDepth: 0.5,
+  maxDepth: 1.35,
   pointer: { radius: 1.05, strength: 1.05, depthLift: 0.55, smoothing: 0.17, returnSpeed: 0.11 },
   scatter: { distance: 5.8, depth: 2.4 },
   background: { threshold: 70, feather: 64, alphaThreshold: 8 },
@@ -175,6 +176,8 @@ function stageList(): Stage[] {
   return SITE_CONTENT.machineryStrip.items.flatMap((machine) => {
     const imageId = "imageId" in machine ? machine.imageId : undefined;
     if (!imageId || !(imageId in CONFIG.machines)) return [];
+    const position = CONFIG.machines[imageId];
+    if (!position || position.length !== 3 || !position.every(Number.isFinite)) return [];
     const image = CLIENT_IMAGE_MAP[imageId];
     if (!image) return [];
     return [{
@@ -184,7 +187,7 @@ function stageList(): Stage[] {
       imageId,
       imagePath: image.path,
       imageAlt: image.alt,
-      position: CONFIG.machines[machine.id],
+      position,
     }];
   });
 }
@@ -269,9 +272,12 @@ function samplePhoto(image: HTMLImageElement, imageId: string, count: number, mo
     const green = pixels[offset + 1] / 255;
     const blue = pixels[offset + 2] / 255;
     const luminance = red * 0.2126 + green * 0.7152 + blue * 0.0722;
-    positions[index * 3] = (x / Math.max(1, width - 1) - 0.5) * CONFIG.imageHeight * aspect;
-    positions[index * 3 + 1] = (0.5 - y / Math.max(1, height - 1)) * CONFIG.imageHeight;
-    positions[index * 3 + 2] = (0.5 - luminance) * CONFIG.maxDepth;
+    const normalizedX = x / Math.max(1, width - 1);
+    const normalizedY = y / Math.max(1, height - 1);
+    const centerRelief = Math.cos((normalizedX - 0.5) * Math.PI) * Math.cos((normalizedY - 0.5) * Math.PI) * 0.24;
+    positions[index * 3] = (normalizedX - 0.5) * CONFIG.imageHeight * aspect;
+    positions[index * 3 + 1] = (0.5 - normalizedY) * CONFIG.imageHeight;
+    positions[index * 3 + 2] = (0.5 - luminance) * CONFIG.maxDepth + centerRelief;
     colors[index * 3] = red;
     colors[index * 3 + 1] = green;
     colors[index * 3 + 2] = blue;
@@ -350,18 +356,18 @@ function disposeObject(root: THREE.Object3D) {
   });
 }
 
-function positionFor(stage: Stage, close: boolean, angleDirection: number) {
+function positionFor(stage: Stage, close: boolean, angleDirection: number, distanceOverride?: number) {
   const [x, y, z] = stage.position;
-  const distance = close ? CONFIG.cameraCloseDistance : CONFIG.cameraWideDistance;
-  const orbit = close ? CONFIG.cameraOrbitRadians * angleDirection : 0;
+  const distance = distanceOverride ?? (close ? CONFIG.cameraCloseDistance : CONFIG.cameraWideDistance);
+  const orbit = CONFIG.cameraOrbitRadians * angleDirection;
   return {
     x: x + Math.sin(orbit) * distance,
-    y: y + (close ? 0.24 : 0.3),
-    z: z + distance,
+    y: y + (close ? 0.24 : 0.3) + Math.sin(orbit * 0.5) * 0.12,
+    z: z + Math.cos(orbit) * distance,
     tx: x,
-    ty: y + CONFIG.cameraLookYOffset,
+    ty: y + CONFIG.cameraLookYOffset + Math.sin(orbit) * 0.08,
     tz: z,
-    fov: close ? CONFIG.fov * 0.96 : CONFIG.fov,
+    fov: close ? CONFIG.fov * 0.9 : CONFIG.fov,
   };
 }
 
@@ -430,8 +436,8 @@ export function MachineryParticles({ onFallback }: { onFallback: () => void }) {
     scene.add(directional);
     const camera = new THREE.PerspectiveCamera(CONFIG.fov, 1, CONFIG.near, CONFIG.far);
     const cameraRig = { x: 0, y: 0, z: 0, tx: 0, ty: 0, tz: 0, fov: CONFIG.fov };
-    const firstCamera = positionFor(stages[0], false, 1);
-    Object.assign(cameraRig, { ...firstCamera, x: firstCamera.x - 1.4, z: firstCamera.z + 4.5 });
+    const firstCamera = positionFor(stages[0], false, -1, CONFIG.cameraStartDistance);
+    Object.assign(cameraRig, firstCamera);
     const placeCamera = () => {
       camera.position.set(cameraRig.x, cameraRig.y, cameraRig.z);
       camera.lookAt(cameraRig.tx, cameraRig.ty, cameraRig.tz);
@@ -643,8 +649,8 @@ export function MachineryParticles({ onFallback }: { onFallback: () => void }) {
         images.forEach((image, index) => clouds.push(makeCloud(stages[index], image, mobile ? CONFIG.particleBudget.mobile.focus : CONFIG.particleBudget.desktop.focus, mobile, pixelRatio, scene)));
         setReady(true);
         updateLod(0);
-        const wideStart = positionFor(stages[0], false, 1);
-        Object.assign(cameraRig, { ...wideStart, x: wideStart.x - 1.4, z: wideStart.z + 4.5 });
+        const wideStart = positionFor(stages[0], false, -1, CONFIG.cameraStartDistance);
+        Object.assign(cameraRig, wideStart);
         placeCamera();
         const localOverlays = overlay.current;
         if (!localOverlays) return;
@@ -671,8 +677,9 @@ export function MachineryParticles({ onFallback }: { onFallback: () => void }) {
             const start = index * stageDuration;
             const current = clouds[index];
             const direction = index % 2 === 0 ? 1 : -1;
-            const wide = positionFor(stage, false, direction);
+            const wide = positionFor(stage, false, -direction);
             const close = positionFor(stage, true, direction);
+            const closeOrbit = positionFor(stage, true, -direction);
             if (index === 0) {
               sequence.to(cameraRig, { ...wide, duration: CONFIG.keyframes.arrive, ease: CONFIG.ease }, start);
             } else {
@@ -689,10 +696,13 @@ export function MachineryParticles({ onFallback }: { onFallback: () => void }) {
 
             const zoomStart = start + CONFIG.keyframes.arrive;
             sequence.to(cameraRig, { ...close, duration: CONFIG.keyframes.zoomIn, ease: CONFIG.ease }, zoomStart);
-            const zoomOutAt = zoomStart + CONFIG.keyframes.zoomIn + CONFIG.keyframes.hold;
+            const holdStart = zoomStart + CONFIG.keyframes.zoomIn;
+            sequence.to(cameraRig, { ...closeOrbit, duration: CONFIG.keyframes.hold, ease: CONFIG.ease }, holdStart);
+            const zoomOutAt = holdStart + CONFIG.keyframes.hold;
             sequence.to(cameraRig, { ...wide, duration: CONFIG.keyframes.zoomOut, ease: CONFIG.ease }, zoomOutAt);
             if (index < stages.length - 1) {
-              const nextWide = positionFor(stages[index + 1], false, -direction);
+              const nextDirection = (index + 1) % 2 === 0 ? 1 : -1;
+              const nextWide = positionFor(stages[index + 1], false, -nextDirection);
               const travelStart = zoomOutAt + CONFIG.keyframes.zoomOut;
               const middle = {
                 x: (wide.x + nextWide.x) / 2 + direction * 0.75,
