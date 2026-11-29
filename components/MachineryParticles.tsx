@@ -72,6 +72,18 @@ const CONFIG = {
   } as Record<string, [number, number, number]>,
 };
 
+const MODEL_HEAD_CHECKS = new Map<string, Promise<boolean>>();
+
+function modelExists(filename: string) {
+  const cached = MODEL_HEAD_CHECKS.get(filename);
+  if (cached) return cached;
+  const check = fetch(`${CONFIG.modelUrl}${filename}`, { method: "HEAD", cache: "no-store" })
+    .then((response) => response.ok)
+    .catch(() => false);
+  MODEL_HEAD_CHECKS.set(filename, check);
+  return check;
+}
+
 type Stage = {
   id: string;
   name: string;
@@ -449,14 +461,7 @@ export function MachineryParticles({ onFallback }: { onFallback: () => void }) {
     placeCamera();
 
     const clouds: Cloud[] = [];
-    const modelRequests = new AbortController();
-    const modelChecks = new Map<string, Promise<boolean>>();
-    Object.values(CONFIG.modelFiles).forEach((filename) => {
-      if (modelChecks.has(filename)) return;
-      modelChecks.set(filename, fetch(`${CONFIG.modelUrl}${filename}`, { method: "HEAD", signal: modelRequests.signal, cache: "no-store" })
-        .then((response) => response.ok)
-        .catch(() => false));
-    });
+    Object.values(CONFIG.modelFiles).forEach((filename) => { void modelExists(filename); });
     const draco = new DRACOLoader();
     draco.setDecoderPath(CONFIG.dracoDecoderPath);
     const gltfLoader = new GLTFLoader();
@@ -607,7 +612,7 @@ export function MachineryParticles({ onFallback }: { onFallback: () => void }) {
       const filename = CONFIG.modelFiles[cloud.stage.id];
       if (!filename) return;
       try {
-        if (!(await modelChecks.get(filename)) || disposed) return;
+        if (!(await modelExists(filename)) || disposed) return;
         gltfLoader.load(`${CONFIG.modelUrl}${filename}`, (gltf) => {
           if (disposed) {
             disposeObject(gltf.scene);
@@ -743,7 +748,6 @@ export function MachineryParticles({ onFallback }: { onFallback: () => void }) {
 
     return () => {
       disposed = true;
-      modelRequests.abort();
       if (rafId) window.cancelAnimationFrame(rafId);
       resizeObserver?.disconnect();
       intersectionObserver?.disconnect();
